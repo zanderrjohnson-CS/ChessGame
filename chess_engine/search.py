@@ -25,6 +25,47 @@ INFINITY = 10 * MATE_SCORE
 # "equally good" by search, and the policy network picks among them.
 TIE_MARGIN = 25
 
+# Once search says we're at least this far ahead (3 pawns), near-ties are no
+# longer broken by the policy network's taste but by "which move gets there
+# sooner". See pick_move().
+WINNING_SCORE = 300
+
+
+def pick_move(results, scores_by_depth, policy_rank):
+    """Choose the final move from search results.
+
+    results:         [(move, score)] from the deepest finished search
+                     (score None = "clearly worse, not scored exactly").
+    scores_by_depth: [{move: score}] for every finished depth, shallowest first.
+    policy_rank:     {move: 0, 1, 2...}, the policy network's order.
+
+    Normally: among moves within TIE_MARGIN of the best, take the one the
+    policy network likes most.
+
+    When we're clearly winning, that goes wrong. A 4-ply search sees that
+    promoting now and promoting two moves from now both end with a queen, so
+    they score the same, and the policy (which almost never saw promotions in
+    training) picks a rook shuffle instead, forever. The fix: when winning,
+    break ties by the score at depth 1, then depth 2, and so on. A gain that
+    already shows up at depth 1 is a gain you get *now*, so the bot cashes in
+    instead of postponing. Only if those tie too does the policy decide.
+    """
+    best_score = max(score for _, score in results if score is not None)
+    near_best = [m for m, score in results
+                 if score is not None and score > best_score - TIE_MARGIN]
+
+    if best_score < WINNING_SCORE:
+        return min(near_best, key=lambda m: policy_rank[m])
+
+    def sooner_is_better(move):
+        shallow = []
+        for scores in scores_by_depth[:-1]:  # the deepest depth is the tie itself
+            score = scores.get(move)
+            shallow.append(-(score if score is not None else -INFINITY))
+        return (*shallow, policy_rank[move])
+
+    return min(near_best, key=sooner_is_better)
+
 
 class SearchTimeout(Exception):
     pass
@@ -143,6 +184,9 @@ class Searcher:
         self.nodes = 0
         completed = [(m, 0) for m in root_moves]  # if even depth 1 times out
         completed_depth = 0
+        # Every finished depth's scores, shallowest first: {move: score}.
+        # move_select uses these to prefer gains that come sooner.
+        self.scores_by_depth = []
 
         for depth in range(1, max_depth + 1):
             results = []
@@ -168,6 +212,7 @@ class Searcher:
                 break
             completed = results
             completed_depth = depth
+            self.scores_by_depth.append(dict(results))
             # Search the previous best move first next time (better pruning).
             root_moves = [m for m, _ in sorted(results, key=_sort_key, reverse=True)]
             if max(s for _, s in results if s is not None) >= MATE_SCORE - 100:

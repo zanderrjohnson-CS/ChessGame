@@ -205,6 +205,14 @@ and says so.
    0.25 pawns of the best, let the network pick among them, because it knows things the
    simple evaluation doesn't (opening theory, plans, style).
 
+   **Exception: when the bot is clearly winning (3+ pawns ahead).** A 4-move-deep search
+   can't tell "promote now" from "promote in two moves": both lines end with a new queen,
+   so they score the same. The network almost never saw promotions in training, so it
+   picked the rook move every time, and the bot shuffled its rook and king instead of
+   queening. Now, in winning positions, near-ties go to the move that already looks best
+   at depth 1 (then depth 2, ...), i.e. the move that gets its gain *soonest*. The network
+   only decides if that ties too. (`pick_move` in `search.py`)
+
 ## 7. Search: `search.py` + `evaluate.py` *(new in step 1)*
 
 **Why it was needed.** The network gives *intuition* but never *calculates*. Before this

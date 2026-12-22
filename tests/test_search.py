@@ -5,7 +5,7 @@
 import chess
 
 from chess_engine.evaluate import evaluate
-from chess_engine.search import MATE_SCORE, Searcher
+from chess_engine.search import MATE_SCORE, Searcher, pick_move
 
 
 def best_move(fen, depth=3):
@@ -50,3 +50,33 @@ def test_search_leaves_board_unchanged_after_timeout():
     board = chess.Board()
     Searcher(time_limit=0.05).run(board, list(board.legal_moves), 10)
     assert board.fen() == chess.Board().fen()
+
+
+def bot_move(fen, depth=4):
+    """Like move_select.choose_move, but with a stand-in for the policy network
+    that ranks pawn moves LAST (the trained net rarely suggests promotions)."""
+    board = chess.Board(fen)
+    ranked = sorted(board.legal_moves,
+                    key=lambda m: board.piece_type_at(m.from_square) == chess.PAWN)
+    searcher = Searcher(time_limit=10)
+    results, _ = searcher.run(board, ranked, depth)
+    rank = {m: i for i, m in enumerate(ranked)}
+    return pick_move(results, searcher.scores_by_depth, rank).uci()
+
+
+def test_promotes_instead_of_postponing():
+    # Depth 4 scores h8=Q and Rg7 the same (both end up with a queen), so the
+    # policy alone would shuffle the rook. The bot must cash in now.
+    assert bot_move("8/7P/4k3/8/8/8/6R1/6K1 w - - 0 1") == "h7h8q"
+
+
+def test_pushes_passed_pawn_when_winning():
+    assert bot_move("8/8/4k2P/8/8/8/6R1/6K1 w - - 0 1") == "h6h7"
+
+
+def test_policy_still_breaks_ties_when_not_winning():
+    a, b = chess.Move.from_uci("e2e4"), chess.Move.from_uci("d2d4")
+    # d4 looks better at depth 1, but the position is level, so the policy's
+    # favourite (e4, rank 0) is kept.
+    move = pick_move([(a, 20), (b, 30)], [{a: 0, b: 40}, {a: 20, b: 30}], {a: 0, b: 1})
+    assert move == a

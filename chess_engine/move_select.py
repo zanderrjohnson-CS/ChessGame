@@ -8,7 +8,8 @@ Move selection: combines the two halves of the bot.
 
 Final choice: the move search scores best. If several moves are within
 TIE_MARGIN centipawns of the best, we trust the network and pick the one it
-liked most. So search vetoes tactical mistakes, and the network decides
+liked most (unless we're clearly winning: then the move that wins material
+soonest goes first, see search.pick_move). So search vetoes tactical mistakes, and the network decides
 everything search can't tell apart (style, plans, openings).
 """
 import chess
@@ -16,7 +17,7 @@ import torch
 
 from chess_engine.chess_model import PolicyNetwork, MOVE_TO_INDEX, board_to_tensor, move_to_index
 from chess_engine.convert_weights import convert, needs_conversion
-from chess_engine.search import MATE_SCORE, TIE_MARGIN, Searcher, _sort_key
+from chess_engine.search import MATE_SCORE, Searcher, _sort_key, pick_move
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -79,10 +80,8 @@ def choose_move(board: chess.Board, time_limit: float = SEARCH_TIME_SECONDS):
     searcher = Searcher(time_limit=time_limit)
     results, depth = searcher.run(board, [m for m, _ in ranked], SEARCH_MAX_DEPTH)
 
-    best_score = max(score for _, score in results if score is not None)
-    near_best = [(m, score) for m, score in results
-                 if score is not None and score > best_score - TIE_MARGIN]
-    choice, choice_score = min(near_best, key=lambda r: policy_rank[r[0]])
+    choice = pick_move(results, searcher.scores_by_depth, policy_rank)
+    choice_score = dict(results)[choice]
 
     print(f"\nSearched depth {depth}, {searcher.nodes} positions")
     for move, score in sorted(results, key=_sort_key, reverse=True)[:5]:
